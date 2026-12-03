@@ -17,9 +17,10 @@ export async function extractTextFromPdf(filePath: string): Promise<ExtractedTex
   try {
     const buffer = await readFile(filePath);
     const data = await pdfParse(buffer);
-    logger.info(`[PDF] Extracted ${data.text.length} characters across ${data.numpages} pages from ${filePath}`);
+    const cleanText = (data.text || '').replace(/\u0000/g, '');
+    logger.info(`[PDF] Extracted ${cleanText.length} characters across ${data.numpages} pages from ${filePath}`);
     return {
-      text: data.text || '',
+      text: cleanText,
       pageCount: data.numpages || 0,
       isOcrFallback: false,
     };

@@ -85,7 +85,18 @@ router.post(
       data: { dealId, organizationId: orgId, action: 'EXTRACTION_STARTED', entityType: 'Document', entityId: document.id, actor: 'system' },
     });
 
-    const extraction = await extractClausesFromPdf(file.path);
+    let extraction: Awaited<ReturnType<typeof extractClausesFromPdf>> = {
+      clauses: [],
+      model: 'fallback',
+      tokensUsed: 0,
+    };
+    try {
+      extraction = await extractClausesFromPdf(file.path);
+    } catch (extractErr) {
+      logger.error(
+        `[Pipeline] Clause extraction failed for document ${document.id}: ${extractErr instanceof Error ? extractErr.message : String(extractErr)}`,
+      );
+    }
 
     // Run secondary milestone task extraction in the background so upload responds immediately
     void extractTransactionTasksFromPdf(file.path, dealId, document.id, orgId).catch((err) => {

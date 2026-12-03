@@ -82,6 +82,8 @@ export async function extractClausesFromPdf(filePath: string): Promise<Extractio
     'gemini-3.5-flash-lite',
     'gemini-3.5-flash',
     'gemini-3.6-flash',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
   ].filter(Boolean) as string[]));
 
 
@@ -145,7 +147,7 @@ export async function extractClausesFromPdf(filePath: string): Promise<Extractio
 
       const sanitizedClauses: ExtractedClause[] = parsed.clauses.map((c) => ({
         clauseType: (c.clauseType || 'contingency_clause').toLowerCase().replace(/[^a-z0-9_]/g, '_'),
-        rawText: c.rawText || 'Contingency clause',
+        rawText: (c.rawText || 'Contingency clause').replace(/\u0000/g, ''),
         pageNumber: typeof c.pageNumber === 'number' && c.pageNumber > 0 ? c.pageNumber : null,
         numberOfDays: typeof c.numberOfDays === 'number' && c.numberOfDays > 0 ? c.numberOfDays : null,
         dayType: c.dayType === 'business' ? 'business' : (c.numberOfDays ? 'calendar' : null),

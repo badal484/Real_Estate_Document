@@ -43,21 +43,28 @@ export async function storeFile(localPath: string, filename: string): Promise<Up
   }
 
   if (driver === 'imagekit') {
-    const client = getImageKitClient();
-    const fileBuffer = await readFile(localPath);
+    try {
+      const client = getImageKitClient();
+      const fileBuffer = await readFile(localPath);
 
-    const result = await client.upload({
-      file: fileBuffer,
-      fileName: filename,
-      folder: process.env['IMAGEKIT_FOLDER'] ?? '/contingency-copilot',
-      useUniqueFileName: true,
-      isPrivateFile: true,
-    });
+      const result = await client.upload({
+        file: fileBuffer,
+        fileName: filename,
+        folder: process.env['IMAGEKIT_FOLDER'] ?? '/contingency-copilot',
+        useUniqueFileName: true,
+        isPrivateFile: true,
+      });
 
-    logger.info(`[Storage] Uploaded to ImageKit (private): ${result.filePath}`);
-    // storagePath is the private file's URL — it will 403 without a signature.
-    // Use getSignedDocumentUrl() to hand callers a working, time-limited link.
-    return { storagePath: result.url, publicUrl: null };
+      logger.info(`[Storage] Uploaded to ImageKit (private): ${result.filePath}`);
+      // storagePath is the private file's URL — it will 403 without a signature.
+      // Use getSignedDocumentUrl() to hand callers a working, time-limited link.
+      return { storagePath: result.url, publicUrl: null };
+    } catch (err) {
+      logger.warn(
+        `[Storage] ImageKit upload failed (${err instanceof Error ? err.message : String(err)}) — falling back to local disk`,
+      );
+      return { storagePath: localPath, publicUrl: null };
+    }
   }
 
   logger.warn(`[Storage] Unknown driver "${driver}" — falling back to local`);
