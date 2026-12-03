@@ -47,6 +47,10 @@ describe('Redesigned Startup-Grade Agentic AI, Omnichannel & Plivo Voice Archite
         widgetAllowedOrigins: ['https://alpharealty.com'],
         widgetTitle: 'Alpha AI Advisor',
         defaultCurrency: 'INR',
+        // The calling window is now enforced in every environment; keep this
+        // test independent of the time of day it runs at.
+        callingWindowStart: '00:00',
+        callingWindowEnd: '23:59',
       },
     });
     widgetKeyA = channelA.widgetPublicKey;
