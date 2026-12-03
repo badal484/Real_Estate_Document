@@ -4,7 +4,7 @@ import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/utils/prisma.js';
 import { createStreamToken, verifyStreamToken } from '../../src/services/telephony/streamToken.service.js';
 import { plivoService } from '../../src/services/telephony/plivo.service.js';
-import { isWithinCallingWindow } from '../../src/services/campaignWorker.service.js';
+import { isWithinCallingWindow, releaseStaleDialingEnrollments } from '../../src/services/campaignWorker.service.js';
 import { CallerIdError, resolveOutboundCallerId } from '../../src/services/telephony/callerId.service.js';
 
 const app = createApp();
@@ -114,6 +114,42 @@ describe('Voice call safety', () => {
       await prisma.plivoNumber.create({ data: { organizationId: orgId, phoneNumber: own, isActive: true, isPrimary: true } });
       await expect(resolveOutboundCallerId(orgId)).resolves.toBe(own);
       await expect(resolveOutboundCallerId(orgId, own)).resolves.toBe(own);
+    });
+  });
+
+  describe('stuck campaign calls', () => {
+    let orgId: string;
+
+    beforeAll(async () => {
+      orgId = (await prisma.organization.create({ data: { name: 'Stale Dialing Org' } })).id;
+    });
+
+    afterAll(async () => {
+      await prisma.campaignEnrollment.deleteMany({ where: { organizationId: orgId } });
+      await prisma.campaign.deleteMany({ where: { organizationId: orgId } });
+      await prisma.lead.deleteMany({ where: { organizationId: orgId } });
+      await prisma.organization.delete({ where: { id: orgId } });
+    });
+
+    it('releases enrollments stuck in DIALING and leaves fresh ones alone', async () => {
+      const campaign = await prisma.campaign.create({ data: { organizationId: orgId, name: 'Stale test' } });
+      const mk = async (phone: string, attempts: number, lockedAt: Date) => {
+        const lead = await prisma.lead.create({ data: { organizationId: orgId, fullName: `Lead ${phone}`, phone } });
+        return prisma.campaignEnrollment.create({
+          data: { campaignId: campaign.id, organizationId: orgId, leadId: lead.id, phone, status: 'DIALING', attempts, maxAttempts: 3, lockedAt },
+        });
+      };
+      const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+      const retry = await mk('+919811100001', 1, hourAgo);
+      const exhausted = await mk('+919811100002', 3, hourAgo);
+      const fresh = await mk('+919811100003', 1, new Date());
+
+      await releaseStaleDialingEnrollments();
+
+      const byId = async (id: string) => (await prisma.campaignEnrollment.findUniqueOrThrow({ where: { id } })).status;
+      expect(await byId(retry.id)).toBe('RETRY_SCHEDULED');
+      expect(await byId(exhausted.id)).toBe('FAILED');
+      expect(await byId(fresh.id)).toBe('DIALING');
     });
   });
 });

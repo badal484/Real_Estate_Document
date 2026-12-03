@@ -26,6 +26,42 @@ export function isWithinCallingWindow(start = '09:30', end = '19:30', timezone =
   }
 }
 
+/** A call that has not reported back within this time is treated as lost. */
+export const STALE_DIALING_MS = 15 * 60 * 1000;
+
+/**
+ * Releases campaign enrollments stuck in DIALING (worker crash between claim and
+ * dial, or Plivo's hangup webhook never arriving). Without this, stuck rows hold
+ * concurrency slots forever and the campaign never completes.
+ * Returns how many enrollments were released.
+ */
+export async function releaseStaleDialingEnrollments(now = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - STALE_DIALING_MS);
+  const stale = await prisma.campaignEnrollment.findMany({
+    where: { status: 'DIALING', OR: [{ lockedAt: null }, { lockedAt: { lt: cutoff } }] },
+    select: { id: true, attempts: true, maxAttempts: true },
+  });
+
+  let released = 0;
+  for (const row of stale) {
+    const canRetry = row.attempts < row.maxAttempts;
+    const result = await prisma.campaignEnrollment.updateMany({
+      // Re-check the status so a webhook that lands at the same moment wins.
+      where: { id: row.id, status: 'DIALING' },
+      data: {
+        status: canRetry ? 'RETRY_SCHEDULED' : 'FAILED',
+        nextAttemptAt: new Date(now.getTime() + 30 * 60 * 1000),
+        lockedAt: null,
+        lockedBy: null,
+        notes: 'No call result received from the telephony provider; released automatically.',
+      },
+    });
+    released += result.count;
+  }
+  if (released > 0) logger.warn(`[Campaign Dialer] Released ${released} stale DIALING enrollment(s)`);
+  return released;
+}
+
 export async function processCampaignDialerBatch(options: {
   publicBaseUrl?: string;
   maxPerCampaign?: number;
@@ -38,6 +74,7 @@ export async function processCampaignDialerBatch(options: {
     'http://localhost:3001'
   ).replace(/\/$/, '');
 
+  await releaseStaleDialingEnrollments();
   const platformConfig = await getPlatformConfig();
   if (platformConfig.outboundDialerPaused) {
     logger.warn('[Campaign Dialer] Global outbound dialer kill-switch is active; skipping batch.');
