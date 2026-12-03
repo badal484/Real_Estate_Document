@@ -90,12 +90,12 @@ router.post(
       model: 'fallback',
       tokensUsed: 0,
     };
+    let extractionError: string | null = null;
     try {
       extraction = await extractClausesFromPdf(file.path);
     } catch (extractErr) {
-      logger.error(
-        `[Pipeline] Clause extraction failed for document ${document.id}: ${extractErr instanceof Error ? extractErr.message : String(extractErr)}`,
-      );
+      extractionError = extractErr instanceof Error ? extractErr.message : String(extractErr);
+      logger.error(`[Pipeline] Clause extraction failed for document ${document.id}: ${extractionError}`);
     }
 
     // Run secondary milestone task extraction in the background so upload responds immediately
@@ -133,7 +133,12 @@ router.post(
         entityType: 'Document',
         entityId: document.id,
         actor: 'system',
-        newValue: { clauses: clauses.length, deadlines: deadlines.length, model: extraction.model },
+        newValue: {
+          clauses: clauses.length,
+          deadlines: deadlines.length,
+          model: extraction.model,
+          ...(extractionError ? { error: extractionError } : {}),
+        },
       },
     });
 

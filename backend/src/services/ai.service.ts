@@ -70,29 +70,81 @@ For each clause found:
 
 If no qualifying contingencies exist in the contract, return {"clauses": []}. Do not invent details not present in the document.`;
 
+const CLAUSE_HEURISTIC_RULES: Array<{ clauseType: string; pattern: RegExp }> = [
+  { clauseType: 'inspection_contingency', pattern: /\b(?:inspection|physical\s+inspection|home\s+inspection|due\s+diligence)\b/i },
+  { clauseType: 'financing_contingency', pattern: /\b(?:financing|loan\s+approval|mortgage\s+commitment|loan\s+contingency)\b/i },
+  { clauseType: 'appraisal_contingency', pattern: /\b(?:appraisal|appraised\s+value)\b/i },
+  { clauseType: 'title_review', pattern: /\b(?:title\s+review|title\s+commitment|preliminary\s+title|title\s+examination)\b/i },
+  { clauseType: 'hoa_documents', pattern: /\b(?:hoa|homeowners?\s+association|condo\s+documents?)\b/i },
+  { clauseType: 'earnest_money_deposit', pattern: /\b(?:earnest\s+money|initial\s+deposit|emd)\b/i },
+  { clauseType: 'disclosures', pattern: /\b(?:seller\s+disclosure|property\s+disclosure|disclosures?)\b/i },
+  { clauseType: 'sale_of_buyers_property', pattern: /\b(?:sale\s+of\s+buyer'?s?\s+property|home\s+sale\s+contingency)\b/i },
+  { clauseType: 'hazard_insurance', pattern: /\b(?:hazard\s+insurance|homeowners?\s+insurance)\b/i },
+];
+
+/** Deterministic regex fallback when Gemini is unavailable or rate-limited. */
+function extractClausesHeuristic(text: string): ExtractedClause[] {
+  const sentences = text.split(/(?<=[.!?;\n])\s+/).map((s) => s.trim()).filter(Boolean);
+  const found: ExtractedClause[] = [];
+  const seenTypes = new Set<string>();
+
+  for (const sentence of sentences) {
+    const daysMatch = sentence.match(/\b(\d{1,3})\s+(calendar|business)?\s*days?\b/i);
+    if (!daysMatch) continue;
+    const numberOfDays = parseInt(daysMatch[1]!, 10);
+    if (!Number.isFinite(numberOfDays) || numberOfDays <= 0 || numberOfDays > 365) continue;
+
+    const dayType: 'calendar' | 'business' =
+      daysMatch[2]?.toLowerCase() === 'business' ? 'business' : 'calendar';
+
+    for (const rule of CLAUSE_HEURISTIC_RULES) {
+      if (seenTypes.has(rule.clauseType)) continue;
+      if (rule.pattern.test(sentence)) {
+        seenTypes.add(rule.clauseType);
+        found.push({
+          clauseType: rule.clauseType,
+          rawText: sentence.replace(/\u0000/g, '').slice(0, 600),
+          pageNumber: 1,
+          numberOfDays,
+          dayType,
+          confidence: 0.72,
+          boundingBox: null,
+        });
+        break;
+      }
+    }
+  }
+
+  return found;
+}
+
 /** Extract validated contingency data directly from a local PDF with Gemini. */
 export async function extractClausesFromPdf(filePath: string): Promise<ExtractionResult> {
   const apiKey = process.env['GEMINI_API_KEY'];
-  if (!apiKey) throw new Error('GEMINI_API_KEY is not configured');
+  const pdfTextResult = await extractTextFromPdf(filePath);
+  const hasTextLayer = pdfTextResult.text.trim().length > 50;
 
-  const envModel = process.env['GEMINI_MODEL'] ?? 'gemini-3.8-flash';
+  if (!apiKey) {
+    if (hasTextLayer) {
+      logger.warn('[Gemini] GEMINI_API_KEY missing; using deterministic heuristic clause fallback');
+      return { clauses: extractClausesHeuristic(pdfTextResult.text), model: 'heuristic-fallback', tokensUsed: 0 };
+    }
+    throw new Error('GEMINI_API_KEY is not configured');
+  }
+
+  const envModel = process.env['GEMINI_MODEL'];
   const candidateModels = Array.from(new Set([
     envModel,
-    'gemini-3.8-flash',
     'gemini-3.5-flash-lite',
     'gemini-3.5-flash',
     'gemini-3.6-flash',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
+    'gemini-3.8-flash',
   ].filter(Boolean) as string[]));
 
-
-  const pdfTextResult = await extractTextFromPdf(filePath);
   const ai = new GoogleGenAI({ apiKey });
 
   logger.info(`[Gemini] Extracting contingency clauses from ${filePath} (${pdfTextResult.text.length} chars text layer)`);
 
-  const hasTextLayer = pdfTextResult.text.trim().length > 50;
   const promptContents: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
 
   if (hasTextLayer) {
@@ -164,6 +216,12 @@ export async function extractClausesFromPdf(filePath: string): Promise<Extractio
       logger.warn(`[Gemini] Model ${model} failed (${errMsg.slice(0, 120)}), trying next candidate model...`);
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
+  }
+
+  if (hasTextLayer) {
+    const heuristicClauses = extractClausesHeuristic(pdfTextResult.text);
+    logger.warn(`[Gemini] All candidate models failed; returning ${heuristicClauses.length} heuristic clauses`);
+    return { clauses: heuristicClauses, model: 'heuristic-fallback', tokensUsed: 0 };
   }
 
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
