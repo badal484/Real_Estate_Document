@@ -7,6 +7,7 @@ import { prisma } from '../../utils/prisma.js';
 import { logger } from '../../utils/logger.js';
 import { walletService } from '../../services/billing/wallet.service.js';
 import { plivoService, sanitizeE164Phone } from '../../services/telephony/plivo.service.js';
+import { CallerIdError, resolveOutboundCallerId } from '../../services/telephony/callerId.service.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -42,6 +43,18 @@ function getPublicBase(req: Request): string {
   return `${proto}://${host}`;
 }
 
+/** Resolve the outbound caller number, turning a missing or foreign number into a clear API error. */
+async function resolveCallerIdOrFail(orgId: string, requestedFrom?: string | null): Promise<string> {
+  try {
+    return await resolveOutboundCallerId(orgId, requestedFrom);
+  } catch (err) {
+    if (err instanceof CallerIdError) {
+      throw createError(err.message, err.code === 'CALLER_ID_NOT_OWNED' ? 403 : 409);
+    }
+    throw err;
+  }
+}
+
 // POST /api/voice/plivo/test-call — live or simulated Plivo test dialer
 router.post(
   '/plivo/test-call',
@@ -53,11 +66,7 @@ router.post(
 
     const cleanPhone = sanitizeE164Phone(parsed.data.phone);
     const orgId = req.user!.organizationId;
-    const plivoNum = await prisma.plivoNumber.findFirst({
-      where: { organizationId: orgId, isActive: true },
-      orderBy: { isPrimary: 'desc' },
-    });
-    const fromNumber = plivoNum?.phoneNumber || process.env['PLIVO_FROM_NUMBER'] || '+918000000000';
+    const fromNumber = await resolveCallerIdOrFail(orgId);
 
     const session = await prisma.voiceCallSession.create({
       data: {
@@ -141,11 +150,7 @@ router.post(
     }
     await walletService.ensureSufficientBalance(orgId, 12);
 
-    const plivoNum = await prisma.plivoNumber.findFirst({
-      where: { organizationId: orgId, isActive: true },
-      orderBy: { isPrimary: 'desc' },
-    });
-    const fromNumber = requestedFrom || plivoNum?.phoneNumber || process.env['PLIVO_FROM_NUMBER'] || '+918000000000';
+    const fromNumber = await resolveCallerIdOrFail(orgId, requestedFrom);
 
     const session = await prisma.voiceCallSession.create({
       data: {

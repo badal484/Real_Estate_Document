@@ -10,7 +10,7 @@ import { plivoService, sanitizeE164Phone } from './telephony/plivo.service.js';
 import { walletService } from './billing/wallet.service.js';
 import { getPlatformConfig } from './platformConfig.service.js';
 
-function isWithinCallingWindow(start = '09:30', end = '19:30', timezone = 'Asia/Kolkata'): boolean {
+export function isWithinCallingWindow(start = '09:30', end = '19:30', timezone = 'Asia/Kolkata'): boolean {
   try {
     const now = new Date();
     const parts = new Intl.DateTimeFormat('en-GB', {
@@ -21,7 +21,8 @@ function isWithinCallingWindow(start = '09:30', end = '19:30', timezone = 'Asia/
     }).format(now);
     return parts >= start && parts <= end;
   } catch {
-    return true;
+    // An invalid time zone or window must never allow calls: fail closed.
+    return false;
   }
 }
 
@@ -86,7 +87,8 @@ export async function processCampaignDialerBatch(options: {
     const startWin = orgChannel?.callingWindowStart || '09:30';
     const endWin = orgChannel?.callingWindowEnd || '19:30';
 
-    if (process.env['NODE_ENV'] === 'production' && !isWithinCallingWindow(startWin, endWin, tz)) {
+    // Enforced in every environment, so staging and tests behave exactly like production.
+    if (!isWithinCallingWindow(startWin, endWin, tz)) {
       logger.info(`[Campaign Dialer] Skipping campaign ${campaign.id}: outside ${startWin}-${endWin} ${tz}`);
       continue;
     }
@@ -110,9 +112,17 @@ export async function processCampaignDialerBatch(options: {
     });
 
     const fromNumber =
-      campaign.organization.plivoNumbers[0]?.phoneNumber ||
-      process.env['PLIVO_FROM_NUMBER'] ||
-      '+918000000000';
+      campaign.organization.plivoNumbers[0]?.phoneNumber || process.env['PLIVO_FROM_NUMBER']?.trim() || '';
+    if (!fromNumber) {
+      // No real caller number: never dial from a placeholder. Pause and say why.
+      await prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { status: 'PAUSED', pauseReason: 'NO_CALLER_ID' },
+      });
+      logger.warn(`[Campaign Dialer] Paused campaign ${campaign.id}: workspace has no active caller number`);
+      totalSkipped++;
+      continue;
+    }
 
     for (const enrollment of candidates) {
       if (enrollment.lead.doNotCall) {
