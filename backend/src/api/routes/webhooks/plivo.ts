@@ -2,23 +2,53 @@
 // /api/webhooks/plivo — Inbound & Outbound Plivo Voice Call Lifecycle Webhooks
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { Router, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import { prisma } from '../../../utils/prisma.js';
 import { logger } from '../../../utils/logger.js';
 import { plivoService, sanitizeE164Phone } from '../../../services/telephony/plivo.service.js';
 import { resolveOrgByPlivoNumber } from '../../../services/channelRegistry.service.js';
 import { whatsAppService } from '../../../services/messaging/whatsapp.service.js';
+import { createStreamToken } from '../../../services/telephony/streamToken.service.js';
 
 const router = Router();
 
+// Every Plivo callback must carry a valid Plivo signature. Requests that fail are
+// rejected before any database work. Only outside production, and only when no
+// Plivo auth token is configured at all (local development, tests), is the check
+// skipped, with a warning.
+router.use((req: Request, res: Response, next: NextFunction) => {
+  if (!plivoService.isWebhookVerificationConfigured()) {
+    if (process.env['NODE_ENV'] === 'production') {
+      logger.error('[Plivo Webhook] PLIVO_AUTH_TOKEN is not set; rejecting unsigned webhook in production');
+      res.status(503).send('Webhook verification unavailable');
+      return;
+    }
+    logger.warn('[Plivo Webhook] PLIVO_AUTH_TOKEN not set; signature check skipped (non-production only)');
+    next();
+    return;
+  }
+
+  const base = (process.env['PLIVO_WEBHOOK_BASE_URL'] || buildPublicHttpBase(req)).replace(/\/$/, '');
+  const fullUrl = `${base}${req.originalUrl}`;
+  const nonce = req.header('x-plivo-signature-v2-nonce');
+  const signature = req.header('x-plivo-signature-v2');
+  if (!plivoService.verifyWebhookSignature(fullUrl, nonce, signature)) {
+    logger.warn(`[Plivo Webhook] Invalid signature for ${req.method} ${req.path}`);
+    res.status(403).send('Invalid signature');
+    return;
+  }
+  next();
+});
+
 function buildStreamWsUrl(req: Request, sessionId: string): string {
   const configuredBase = process.env['PLIVO_STREAM_BASE_URL'];
+  const token = encodeURIComponent(createStreamToken(sessionId));
   if (configuredBase) {
-    return `${configuredBase.replace(/\/$/, '')}/ws/plivo/${sessionId}`;
+    return `${configuredBase.replace(/\/$/, '')}/ws/plivo/${sessionId}?token=${token}`;
   }
   const proto = (req.header('x-forwarded-proto') || req.protocol) === 'https' ? 'wss' : 'ws';
   const host = req.header('x-forwarded-host') || req.get('host') || 'localhost:3001';
-  return `${proto}://${host}/ws/plivo/${sessionId}`;
+  return `${proto}://${host}/ws/plivo/${sessionId}?token=${token}`;
 }
 
 function buildPublicHttpBase(req: Request): string {
@@ -265,23 +295,6 @@ router.post('/transfer-fallback/:sessionId', (req: Request, res: Response) => {
     statusCallbackUrl: `${buildPublicHttpBase(req)}/api/webhooks/plivo/hangup/${sessionId}`,
   });
   res.type('application/xml').send(xml);
-});
-
-// ── Diagnostic: latest call session status (no secrets) ──────────────────────
-router.get('/debug-last', async (_req: Request, res: Response) => {
-  const last = await prisma.voiceCallSession.findFirst({
-    orderBy: { createdAt: 'desc' },
-    select: {
-      id: true,
-      direction: true,
-      status: true,
-      durationSeconds: true,
-      summary: true,
-      createdAt: true,
-      endedAt: true,
-    },
-  });
-  res.json(last || { empty: true });
 });
 
 export default router;

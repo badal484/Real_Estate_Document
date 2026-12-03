@@ -54,21 +54,30 @@ export class PlivoService {
     return Boolean(authId && authToken);
   }
 
+  /** True when a Plivo auth token is available to verify webhook signatures. */
+  public isWebhookVerificationConfigured(): boolean {
+    return Boolean(this.getCredentials().authToken);
+  }
+
   /**
-   * Verifies Plivo X-Plivo-Signature-V2 when PLIVO_AUTH_TOKEN is configured.
+   * Verifies Plivo's X-Plivo-Signature-V2 header (HMAC-SHA256 of URL + nonce, base64).
+   * Fails closed: no token, nonce or signature means the request is not trusted.
+   * The URL is checked both with and without its query string, so a callback URL
+   * carrying parameters verifies either way.
    */
   public verifyWebhookSignature(url: string, nonce: string | undefined, signatureHeader: string | undefined): boolean {
     const { authToken } = this.getCredentials();
-    if (!authToken) return true; // Only enforce when Plivo credentials are configured
-    if (!nonce || !signatureHeader) return false;
+    if (!authToken || !nonce || !signatureHeader) return false;
 
-    try {
-      const baseString = `${url}${nonce}`;
-      const computed = crypto.createHmac('sha256', authToken).update(baseString).digest('base64');
-      return crypto.timingSafeEqual(Buffer.from(computed), Buffer.from(signatureHeader));
-    } catch {
-      return false;
-    }
+    const candidates = [url];
+    const withoutQuery = url.split('?')[0];
+    if (withoutQuery && withoutQuery !== url) candidates.push(withoutQuery);
+
+    const given = Buffer.from(signatureHeader);
+    return candidates.some((candidate) => {
+      const computed = Buffer.from(crypto.createHmac('sha256', authToken).update(`${candidate}${nonce}`).digest('base64'));
+      return computed.length === given.length && crypto.timingSafeEqual(computed, given);
+    });
   }
 
   /**

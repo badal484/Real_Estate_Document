@@ -15,6 +15,7 @@ import { getOrCreateLeadThread } from '../conversation.service.js';
 import { transcribeAudioBuffer } from '../voice/transcription.service.js';
 import { walletService } from '../billing/wallet.service.js';
 import { plivoService } from './plivo.service.js';
+import { verifyStreamToken } from './streamToken.service.js';
 import { getPlatformConfig, recordTtsOutcome, type TtsEngine } from '../platformConfig.service.js';
 import { recordPlivoVoiceCost, recordSttCost, recordTtsCost } from '../costTracker.service.js';
 
@@ -485,8 +486,19 @@ export function attachPlivoStreamGateway(httpServer: HttpServer): WebSocketServe
   wssInstance = wss;
 
   httpServer.on('upgrade', (request: IncomingMessage, socket, head) => {
-    const urlPath = (request.url || '').split('?')[0] || '';
+    const [urlPath = '', query = ''] = (request.url || '').split('?');
     if (!urlPath.startsWith('/ws/plivo/')) {
+      return;
+    }
+
+    // Only Plivo, holding the signed token we put in the stream URL for this
+    // exact call session, may open the audio stream.
+    const sessionId = urlPath.replace('/ws/plivo/', '').trim();
+    const token = new URLSearchParams(query).get('token');
+    if (!verifyStreamToken(sessionId, token)) {
+      logger.warn(`[Plivo Stream] Rejected unauthenticated stream connection for session ${sessionId || '(none)'}`);
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      socket.destroy();
       return;
     }
 
@@ -497,10 +509,10 @@ export function attachPlivoStreamGateway(httpServer: HttpServer): WebSocketServe
 
   wss.on('connection', (ws: WebSocket, request: IncomingMessage) => {
     const rawUrl = request.url || '';
-    const [urlPathPart, queryPart] = rawUrl.split('?');
-    const urlPath = urlPathPart || '';
+    const urlPath = rawUrl.split('?')[0] || '';
     const sessionId = urlPath.replace('/ws/plivo/', '').trim();
-    const initialGreeting = new URLSearchParams(queryPart || '').get('greeting')?.trim() || '';
+    // The greeting is always built on the server; it is never taken from the URL.
+    const initialGreeting = '';
 
     // Buffer early WebSocket frames (especially Plivo's immediate 'start' event)
     // while async DB session initialization runs.
