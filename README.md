@@ -68,9 +68,13 @@ npm run org:create -- --name "My Brokerage" --owner-email you@example.com
 # → prints a one-time invite link; open it and sign in with Google as that email.
 ```
 
-An existing database that was created with `db push` must be baselined once
-(after confirming `npx prisma migrate diff --from-url "$DATABASE_URL" --to-migrations prisma/migrations --shadow-database-url <scratch db>` shows only the pending migrations):
-`npx prisma migrate resolve --applied 0_init`, then `npx prisma migrate deploy`.
+Production deploys run `npm run db:deploy` (`backend/scripts/migrate-deploy.cjs`), which only
+ever runs `prisma migrate deploy`. If the database was created earlier with `db push` (no
+migration history, error P3005), the script first checks that the live database matches
+`schema.prisma` exactly; only then does it record the existing migrations as applied. If they
+differ, it changes nothing and fails the deploy. CI checks on every pull request that
+`schema.prisma` and `prisma/migrations` match, so a schema change always needs a migration
+(`npx prisma migrate dev --name <change>`).
 
 Tests run only against a database whose name ends in `_test`
 (`TEST_DATABASE_URL`, or `DATABASE_URL=` in `backend/.env.test.local`).
