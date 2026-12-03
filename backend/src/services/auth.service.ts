@@ -68,8 +68,12 @@ export function getJwtSecret(): string {
   return secret;
 }
 
+/**
+ * Demo login is OFF by default. It turns on only when ENABLE_DEMO_LOGIN=true is set
+ * explicitly, and never in production.
+ */
 export function isDemoLoginEnabled(): boolean {
-  return true;
+  return process.env['ENABLE_DEMO_LOGIN'] === 'true' && process.env['NODE_ENV'] !== 'production';
 }
 
 /** Fail-fast configuration check, run once at process start. */
@@ -77,6 +81,9 @@ export function assertSecurityConfig(): void {
   const secret = process.env['JWT_SECRET'];
   if (!secret || secret.length < MIN_JWT_SECRET_LENGTH || KNOWN_WEAK_SECRETS.has(secret)) {
     throw new Error(`JWT_SECRET must be set to a random value of at least ${MIN_JWT_SECRET_LENGTH} characters`);
+  }
+  if (process.env['NODE_ENV'] === 'production' && process.env['ENABLE_DEMO_LOGIN'] === 'true') {
+    throw new Error('ENABLE_DEMO_LOGIN must not be set in production');
   }
 }
 
