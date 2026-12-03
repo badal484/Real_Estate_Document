@@ -71,15 +71,20 @@ For each clause found:
 If no qualifying contingencies exist in the contract, return {"clauses": []}. Do not invent details not present in the document.`;
 
 const CLAUSE_HEURISTIC_RULES: Array<{ clauseType: string; pattern: RegExp }> = [
-  { clauseType: 'inspection_contingency', pattern: /\b(?:inspection|physical\s+inspection|home\s+inspection|due\s+diligence)\b/i },
-  { clauseType: 'financing_contingency', pattern: /\b(?:financing|loan\s+approval|mortgage\s+commitment|loan\s+contingency)\b/i },
+  { clauseType: 'earnest_money_deposit', pattern: /\b(?:earnest\s+money|initial\s+deposit|token\s+advance|emd)\b/i },
+  { clauseType: 'physical_inspection_contingency', pattern: /\b(?:inspection|physical\s+inspection|home\s+inspection|due\s+diligence)\b/i },
+  { clauseType: 'home_loan_contingency', pattern: /\b(?:financing|home\s+loan|loan\s+approval|loan\s+sanction|mortgage\s+commitment|loan\s+contingency)\b/i },
   { clauseType: 'appraisal_contingency', pattern: /\b(?:appraisal|appraised\s+value)\b/i },
-  { clauseType: 'title_review', pattern: /\b(?:title\s+review|title\s+commitment|preliminary\s+title|title\s+examination)\b/i },
+  { clauseType: 'title_review', pattern: /\b(?:title\s+review|title\s+commitment|preliminary\s+title|title\s+examination|satisfaction\s+with\s+the\s+title)\b/i },
+  { clauseType: 'encumbrance_certificate', pattern: /\b(?:encumbrance\s+certificate|encumbrances)\b/i },
+  { clauseType: 'khata_and_tax_documents', pattern: /\b(?:khata|tax\s+paid\s+receipts)\b/i },
+  { clauseType: 'rera_and_approvals', pattern: /\b(?:rera|approved\s+plan)\b/i },
   { clauseType: 'hoa_documents', pattern: /\b(?:hoa|homeowners?\s+association|condo\s+documents?)\b/i },
-  { clauseType: 'earnest_money_deposit', pattern: /\b(?:earnest\s+money|initial\s+deposit|emd)\b/i },
   { clauseType: 'disclosures', pattern: /\b(?:seller\s+disclosure|property\s+disclosure|disclosures?)\b/i },
   { clauseType: 'sale_of_buyers_property', pattern: /\b(?:sale\s+of\s+buyer'?s?\s+property|home\s+sale\s+contingency)\b/i },
   { clauseType: 'hazard_insurance', pattern: /\b(?:hazard\s+insurance|homeowners?\s+insurance)\b/i },
+  { clauseType: 'registration_of_sale_deed', pattern: /\b(?:sale\s+deed|sub-registrar|registration)\b/i },
+  { clauseType: 'possession', pattern: /\b(?:vacant\s+and\s+peaceful\s+possession|possession\s+of\s+the\s+property)\b/i },
 ];
 
 /** Deterministic regex fallback when Gemini is unavailable or rate-limited. */
@@ -89,7 +94,7 @@ function extractClausesHeuristic(text: string): ExtractedClause[] {
   const seenTypes = new Set<string>();
 
   for (const sentence of sentences) {
-    const daysMatch = sentence.match(/\b(\d{1,3})\s+(calendar|business)?\s*days?\b/i);
+    const daysMatch = sentence.match(/\b(\d{1,3})\s*(?:\([a-z\s-]+\)\s*)?(calendar|business)?\s*days?\b/i);
     if (!daysMatch) continue;
     const numberOfDays = parseInt(daysMatch[1]!, 10);
     if (!Number.isFinite(numberOfDays) || numberOfDays <= 0 || numberOfDays > 365) continue;
