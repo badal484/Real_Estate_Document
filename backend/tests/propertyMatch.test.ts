@@ -90,7 +90,7 @@ describe('Property Match Service', () => {
 
     expect(topMatch).toBeDefined();
     expect(topMatch?.matchScore).toBeGreaterThan(0.7);
-    expect(topMatch?.matchReason).toContain('Price ($650,000) is within maximum budget ceiling');
+    expect(topMatch?.matchReason).toContain('Price (₹6.5 L) is within maximum budget ceiling (₹7 L)');
     expect(topMatch?.matchReason).toContain('Located in preferred area (Downtown)');
   });
 });
