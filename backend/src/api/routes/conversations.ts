@@ -77,8 +77,14 @@ router.post(
   '/messages',
   requireAuth,
   asyncHandler(async (req, res) => {
-    // In production, customer inquiry simulation is permitted for authorized agents testing their leads
-    if (process.env['ENABLE_CUSTOMER_SIMULATION'] === 'false') {
+    // Customer inquiry simulation is off in production unless explicitly enabled
+    // (ENABLE_CUSTOMER_SIMULATION=true). Elsewhere it is on unless set to "false".
+    const simulationFlag = process.env['ENABLE_CUSTOMER_SIMULATION'];
+    if (process.env.NODE_ENV === 'production') {
+      if (simulationFlag !== 'true') {
+        throw createError('Customer inquiry simulation is disabled in production', 403);
+      }
+    } else if (simulationFlag === 'false') {
       throw createError('Customer inquiry simulation has been administratively disabled', 403);
     }
 
