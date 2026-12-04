@@ -190,7 +190,7 @@ describe('Phase 2D — Intelligent Human Handoff & Escalation Suite', () => {
       expect(result.executedTools[0].toolName).toBe('escalate_to_human');
       expect(result.executedTools[0].status).toBe('SUCCESS');
       expect(result.reasoning).toContain('Fast-path escalation');
-      expect(result.response).toContain('alerted our advisor team');
+      expect(result.response).toContain('alerted our senior advisor team');
       expect((result.escalation as any)?.escalated).toBe(true);
       expect((result.escalation as any)?.reason).toBe('BUYER_REQUESTED_HUMAN');
 
