@@ -765,13 +765,15 @@ describe('Phase 2E — Persistent Buyer Memory & Follow-Up Planning Suite', () =
 
   // ── 6. Agent Tool Registry & Runtime Integration ──────────────────────────
   describe('6. Agent Tool Registry & Runtime Preservation', () => {
-    it('Scenario 18: Tool registry includes plan_lead_follow_up (11 tools total) and get_lead_context provides buyerMemory', async () => {
+    it('Scenario 18: Tool registry includes plan_lead_follow_up (13 tools total) and get_lead_context provides buyerMemory', async () => {
       // 1. Tool count and names
-      expect(ALLOWED_TOOL_NAMES.size).toBe(11);
+      expect(ALLOWED_TOOL_NAMES.size).toBe(13);
       expect(ALLOWED_TOOL_NAMES).toContain('plan_lead_follow_up');
       expect(ALLOWED_TOOL_NAMES).toContain('escalate_to_human');
       expect(ALLOWED_TOOL_NAMES).toContain('book_site_visit');
       expect(ALLOWED_TOOL_NAMES).toContain('search_properties');
+      expect(ALLOWED_TOOL_NAMES).toContain('query_project_knowledge');
+      expect(ALLOWED_TOOL_NAMES).toContain('send_property_collateral');
 
       // 2. get_lead_context returns enriched buyerMemory
       const lead = await prisma.lead.create({
