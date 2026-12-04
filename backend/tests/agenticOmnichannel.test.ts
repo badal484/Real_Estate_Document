@@ -534,7 +534,7 @@ describe('Redesigned Startup-Grade Agentic AI, Omnichannel & Plivo Voice Archite
     }
   });
 
-  it('provisions PENDING_PAYMENT workspace on first Google sign-in and activates it via workspace-profile + Razorpay', async () => {
+  it('provisions an ACTIVE workspace on first Google sign-in, then sets its profile and SOLO plan via Razorpay', async () => {
     const email = `google-owner-${Date.now()}@gmail.com`;
     const session = await completeSignIn({
       googleId: `google-sub-${Date.now()}`,
@@ -547,7 +547,7 @@ describe('Redesigned Startup-Grade Agentic AI, Omnichannel & Plivo Voice Archite
     try {
       expect(session.isNewWorkspace).toBe(true);
       expect(session.user.role).toBe('OWNER');
-      expect(session.user.subscriptionStatus).toBe('PENDING_PAYMENT');
+      expect(session.user.subscriptionStatus).toBe('ACTIVE');
 
       const profileRes = await request(app)
         .patch('/api/org/workspace-profile')
