@@ -11,6 +11,7 @@ import {
   type UserRole,
   type CallDirection,
   type CallOutcome,
+  type Prisma,
 } from '@prisma/client';
 import { prisma } from '../utils/prisma.js';
 import { z } from 'zod';
@@ -477,34 +478,49 @@ Extract:
     logger.warn(`[Lead Service] Could not persist requirement proposal for lead ${leadId}: ${(dbErr as Error).message}`);
   }
 
-  // 2. Also directly populate/upsert active LeadRequirement so the lead immediately reflects extracted criteria
+  // 2. Fill the lead's active LeadRequirement without ever overwriting a saved value.
+  //    - No requirement yet: create it from the extraction.
+  //    - Requirement exists: fill only fields that are still empty.
+  //    Changes to saved values go only through the PENDING proposal above.
   try {
-    await prisma.leadRequirement.upsert({
-      where: { leadId },
-      create: {
-        leadId,
-        minBudget: extracted.minBudget,
-        maxBudget: extracted.maxBudget,
-        preferredLocations: extracted.preferredLocations,
-        propertyType: extracted.propertyType,
-        minBedrooms: extracted.minBedrooms,
-        maxBedrooms: extracted.maxBedrooms,
-        possessionTimeline: extracted.possessionTimeline,
-        notes: text,
-      },
-      update: {
-        minBudget: extracted.minBudget ?? undefined,
-        maxBudget: extracted.maxBudget ?? undefined,
-        preferredLocations: extracted.preferredLocations && extracted.preferredLocations.length > 0 ? extracted.preferredLocations : undefined,
-        propertyType: extracted.propertyType ?? undefined,
-        minBedrooms: extracted.minBedrooms ?? undefined,
-        maxBedrooms: extracted.maxBedrooms ?? undefined,
-        possessionTimeline: extracted.possessionTimeline ?? undefined,
-        notes: text,
-      },
-    });
+    const existing = await prisma.leadRequirement.findUnique({ where: { leadId } });
+    if (!existing) {
+      // update: {} keeps a concurrently created row untouched.
+      await prisma.leadRequirement.upsert({
+        where: { leadId },
+        create: {
+          leadId,
+          minBudget: extracted.minBudget,
+          maxBudget: extracted.maxBudget,
+          preferredLocations: extracted.preferredLocations,
+          propertyType: extracted.propertyType,
+          minBedrooms: extracted.minBedrooms,
+          maxBedrooms: extracted.maxBedrooms,
+          possessionTimeline: extracted.possessionTimeline,
+          notes: text,
+        },
+        update: {},
+      });
+    } else {
+      const fill: Prisma.LeadRequirementUpdateInput = {};
+      if (existing.minBudget == null && extracted.minBudget != null) fill.minBudget = extracted.minBudget;
+      if (existing.maxBudget == null && extracted.maxBudget != null) fill.maxBudget = extracted.maxBudget;
+      if (existing.preferredLocations.length === 0 && extracted.preferredLocations.length > 0) {
+        fill.preferredLocations = extracted.preferredLocations;
+      }
+      if (existing.propertyType == null && extracted.propertyType != null) fill.propertyType = extracted.propertyType;
+      if (existing.minBedrooms == null && extracted.minBedrooms != null) fill.minBedrooms = extracted.minBedrooms;
+      if (existing.maxBedrooms == null && extracted.maxBedrooms != null) fill.maxBedrooms = extracted.maxBedrooms;
+      if (existing.possessionTimeline == null && extracted.possessionTimeline != null) {
+        fill.possessionTimeline = extracted.possessionTimeline;
+      }
+      if (!existing.notes && text) fill.notes = text;
+      if (Object.keys(fill).length > 0) {
+        await prisma.leadRequirement.update({ where: { leadId }, data: fill });
+      }
+    }
   } catch (upsertErr) {
-    logger.warn(`[Lead Service] Could not upsert active LeadRequirement for lead ${leadId}: ${(upsertErr as Error).message}`);
+    logger.warn(`[Lead Service] Could not fill active LeadRequirement for lead ${leadId}: ${(upsertErr as Error).message}`);
   }
 
   return proposalRecord;
